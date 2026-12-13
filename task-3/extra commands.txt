@@ -1,0 +1,59 @@
+openssl req -new -newkey rsa:2048 -nodes -keyout dev-user.key -out dev-user.csr -subj "/CN=dev-user/O=webapp-devs"
+
+-- base64-encode the CSR for a CertificateSigningRequest object
+cat dev-user.csr | base64 | tr -d '\n'
+
+openssl genrsa -out dev-user.key 2048
+
+-- Create CSR Certificate Signing Request with base64 in one step
+cat <<EOF | kubectl apply -f -
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata:
+  name: dev-user
+spec:
+  request: $(cat dev-user.csr | base64 | tr -d "\n")
+  signerName: kubernetes.io/kube-apiserver-client
+  usages:
+  - client auth
+EOF
+
+
+-- Save signed cert
+kubectl get csr dev-user -o jsonpath='{.status.certificate}' | base64 -d > dev-user.crt
+
+kubectl certificate approve dev-user # CSR name is dev-user
+
+# API server address (minikube's is usually https://<minikube ip>:8443)
+SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')   # or set it by hand, e.g. https://192.168.49.2:8443
+
+# 1. Cluster
+kubectl config set-cluster k8s-lab \
+  --server="$SERVER" \
+  --certificate-authority=$HOME/.minikube/ca.crt \
+  --embed-certs=true
+
+# 2. User
+kubectl config set-credentials dev-user \
+  --client-certificate=dev-user.crt \
+  --client-key=dev-user.key \
+  --embed-certs=true
+
+# 3. Context, with the default namespace
+kubectl config set-context dev-user@k8s-lab \
+  --cluster=k8s-lab \
+  --user=dev-user \
+  --namespace=webapp-stack
+
+# 4. Switch to it
+kubectl config use-context dev-user@k8s-lab
+
+minikube profile list
+minikube start default
+kubectl config get-users
+
+-- Fix starting a cluster
+minikube start --vm-driver=docker
+
+kubectl config delete-user <USERNAME>  -- ie. dev-user@k8s-lab
+
